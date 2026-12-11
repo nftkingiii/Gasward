@@ -1,0 +1,34 @@
+{
+  "name": "gasward",
+  "version": "0.1.0",
+  "description": "Gas guard MCP server for agents on Pharos sponsored transactions: checks before signing, sends only what the sponsor will pay for and the call will survive, and traces who paid.",
+  "main": "src/server.mjs",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "mcp": "node src/server.mjs",
+    "doctor": "node bin/gasward.mjs doctor",
+    "verify": "node scripts/verify-boundaries.mjs",
+    "simulate": "node scripts/simulate.mjs",
+    "demo": "node scripts/agent-demo.mjs"
+  },
+  "keywords": [
+    "pharos",
+    "mcp",
+    "sponsored-transactions",
+    "gasless",
+    "agents"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ethers": "6.17.0",
+    "zod": "4.6.7"
+  },
+  "type": "module",
+  "bin": {
+    "gasward": "bin/gasward.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
