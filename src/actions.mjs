@@ -46,7 +46,7 @@ export async function status(ctx) {
       account: label,
       address: s.address,
       canSign: accounts.canSign(label),
-      activated: s.nonce > 0n,
+      activated: s.nonce > 0n || s.balanceWei > 0n, // v0.19: receiving funds activates an account, even at nonce 0
       balance: ethers.formatEther(s.balanceWei),
       sponsorBudget: s.budgetWei === null ? null : ethers.formatEther(s.budgetWei),
       granted: s.granted,

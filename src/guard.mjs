@@ -88,9 +88,10 @@ export async function evaluate(ctx, req) {
   if (Number(BigInt(chainIdHex)) !== cfg.chainId) {
     add('chain', 'block', `Connected to chain ${BigInt(chainIdHex)}, expected ${cfg.chainId}.`);
   } else add('chain', 'pass', `Chain ${cfg.chainId}.`);
-  if (BigInt(nonceLatestHex) === 0n) {
-    add('activated', 'block', `Account ${label} is not activated yet (nonce 0). It needs one self-paid transaction first.`);
-  } else add('activated', 'pass', `Account ${label} is activated (nonce ${BigInt(nonceLatestHex)}).`);
+  // On Atlantic v0.19 an account is activated once it has received funds, even at nonce 0.
+  if (BigInt(nonceLatestHex) === 0n && BigInt(balanceHex) === 0n) {
+    add('activated', 'block', `Account ${label} is not activated yet (nonce 0 and no balance). It needs to receive funds first.`);
+  } else add('activated', 'pass', `Account ${label} is activated (nonce ${BigInt(nonceLatestHex)}, balance ${fmt(BigInt(balanceHex))}).`);
 
   // 2. Will it reach the sponsor at all?
   if (pool.pendingExitWei && pool.pendingExitWei > 0n) {
@@ -143,7 +144,7 @@ export async function evaluate(ctx, req) {
   if (preview.approved) {
     add('policy', 'pass', `The sponsor approves (${preview.source}). Reserves ${fmt(reserveWei)} of ${label}'s budget.`);
   } else {
-    add('policy', 'block', policyMessage(preview.decision, rules, label), preview.detail);
+    add('policy', 'block', `${policyMessage(preview.decision, rules, label)} A declined sponsored transaction is still included as a failed receipt, so sending it would cost ${label} its own gas and a nonce.`, preview.detail);
   }
   if (payerData !== '0x') {
     add('identity', 'info', `payerData is set (${payerData.length / 2 - 1} bytes), but the sponsor still sees the signed sender ${sender}.`);

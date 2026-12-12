@@ -72,7 +72,8 @@ export function loadConfig() {
 const LABELS = ['A', 'B', 'C'];
 
 /**
- * Loads the A/B/C accounts. Each comes from GASWARD_KEY_<L> (signing) or GASWARD_ADDR_<L> (watch only).
+ * Loads the A/B/C accounts. Each comes from GASWARD_KEY_<L> (signing), else the starter kit's PRIVATE_KEY_<L>
+ * so one .env serves both, or GASWARD_ADDR_<L> (watch only).
  * Returns a vault object: callers can ask for an address or for a signature, never for the key.
  */
 export function loadAccounts() {
@@ -80,7 +81,7 @@ export function loadAccounts() {
   const wallets = new Map();
   const addresses = new Map();
   for (const label of LABELS) {
-    const key = process.env[`GASWARD_KEY_${label}`];
+    const key = process.env[`GASWARD_KEY_${label}`] || process.env[`PRIVATE_KEY_${label}`];
     const addr = process.env[`GASWARD_ADDR_${label}`];
     if (key) {
       const wallet = new ethers.Wallet(key.startsWith('0x') ? key : `0x${key}`);

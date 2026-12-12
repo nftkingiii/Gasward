@@ -1,12 +1,13 @@
 // A small in-process stand-in for Pharos Atlantic, for offline tests and the simulated demo only.
 // It follows the rules of the starter kit's ChallengeSponsor and ReferenceApp and the 0x53 spec:
 // willPay runs before the target, an approved call that reverts still spends budget, the vault
-// pays the settled fee, and the sender's balance does not move. It is NOT a real node: a sponsor
-// decline here is rejected before inclusion, and fees use fixed gas numbers.
+// pays the settled fee, and the sender's balance does not move. A sponsor decline is included as a
+// failed receipt (status 0x0) that consumes the sender's nonce and charges the sender for the gas
+// used up to the decline, as the Step 2 guide describes. It is NOT a real node: fees use fixed gas numbers.
 import http from 'node:http';
 import { ethers } from 'ethers';
 import { decodeSponsored } from '../../src/codec.mjs';
-import { DECISIONS, QUOTA_RESERVED_TOPIC, registryIface, sponsorIface } from '../../src/sponsor.mjs';
+import { QUOTA_RESERVED_TOPIC, registryIface, sponsorIface } from '../../src/sponsor.mjs';
 import { DEFAULTS } from '../../src/config.mjs';
 
 export const SIM_KEYS = {
@@ -16,6 +17,7 @@ export const SIM_KEYS = {
 };
 const appIface = new ethers.Interface(['function run(uint256) view returns (uint256)', 'function ping() view returns (bool)', 'error ZeroInput()']);
 const GWEI = 10n ** 9n;
+const DECLINE_GAS = 26318n; // gas a declined sponsored tx burns in the simulation (willPay plus intrinsic)
 const lc = (a) => String(a).toLowerCase();
 
 class Revert extends Error {
@@ -46,12 +48,12 @@ export function createFakeChain(opts = {}) {
   };
   for (const l of ['A', 'B', 'C']) {
     const a = lc(wallets[l].address);
-    state.balances[a] = 10n ** 16n; // 0.01 PROS diagnostic gas
-    state.nonces[a] = 1n; // pre-activated
+    state.balances[a] = 2n * 10n ** 16n; // ~0.02 PROS pre-funded, as the Step 2 guide says
+    state.nonces[a] = 0n; // activated by the pre-funding alone, as on v0.19 (no transaction sent yet)
   }
-  for (const l of ['A', 'B']) {
+  for (const [l, budget] of [['A', 2n * 10n ** 16n], ['B', 10n ** 16n]]) {
     const a = lc(wallets[l].address);
-    state.budgets[a] = 5n * 10n ** 15n; // 0.005 PROS each
+    state.budgets[a] = budget; // Step 2 quotas on ChallengeSponsor: A 0.02 PROS, B 0.01 PROS, C none
     state.granted[a] = true;
   }
   let block = 100n;
@@ -147,13 +149,25 @@ export function createFakeChain(opts = {}) {
       const t = decodeSponsored(raw);
       const sender = lc(t.sender);
       if (t.chainId !== chainId) throw { code: -32000, message: 'TX_INVALID_CHAIN_ID' };
-      if ((state.nonces[sender] ?? 0n) === 0n) throw { code: -32000, message: 'TX_SENDER_NOT_ACTIVATED' };
+      if ((state.nonces[sender] ?? 0n) === 0n && (state.balances[sender] ?? 0n) === 0n) throw { code: -32000, message: 'TX_SENDER_NOT_ACTIVATED' };
       if (t.nonce !== state.nonces[sender]) throw { code: -32000, message: 'TX_NONCE_MISMATCH' };
       if (lc(t.payer) !== payer) throw { code: -32000, message: 'TX_GAS_PAYER_AUTH_NULL' };
       if (t.maxFeePerGas > maxGasPrice) throw { code: -32000, message: 'TX_SPONSOR_GASPRICE_TOO_HIGH' };
       const ctx = { chainId: t.chainId, sender: t.sender, nonce: t.nonce, gasLimit: t.gasLimit, maxFeePerGas: t.maxFeePerGas, maxPriorityFeePerGas: t.maxPriorityFeePerGas, calls: [{ to: t.to, value: t.value, data: t.data }], payerData: t.payerData };
       const [decision, reserve, available] = evaluate(state, ctx, t.sender);
-      if (decision !== 0) throw { code: -32000, message: `TX_GAS_PAYER_DECLINED (${DECISIONS[decision]})` };
+      const price = baseFee + t.maxPriorityFeePerGas < t.maxFeePerGas ? baseFee + t.maxPriorityFeePerGas : t.maxFeePerGas;
+      if (decision !== 0) {
+        // Declined: included, failed, the sender pays for willPay's gas, the budget does not move.
+        const gasUsed = DECLINE_GAS < t.gasLimit ? DECLINE_GAS : t.gasLimit;
+        const fee = gasUsed * price;
+        if ((state.balances[sender] ?? 0n) < fee) throw { code: -32000, message: 'insufficient funds for gas * price' };
+        state.balances[sender] -= fee;
+        state.nonces[sender] += 1n;
+        mine(hash, { hash, type: '0x53', from: t.sender, to: t.to, gas: ethers.toQuantity(t.gasLimit), maxFeePerGas: ethers.toQuantity(t.maxFeePerGas), value: ethers.toQuantity(t.value), input: t.data, nonce: ethers.toQuantity(t.nonce), payer: t.payer, payerData: t.payerData }, {
+          type: '0x53', status: '0x0', from: t.sender, to: t.to, gasUsed: ethers.toQuantity(gasUsed), effectiveGasPrice: ethers.toQuantity(price), logs: [],
+        });
+        return hash;
+      }
       state.budgets[sender] = available - reserve;
       const logs = [
         {
@@ -170,7 +184,6 @@ export function createFakeChain(opts = {}) {
         status = 0n;
         gasUsed = 22104n;
       }
-      const price = baseFee + t.maxPriorityFeePerGas < t.maxFeePerGas ? baseFee + t.maxPriorityFeePerGas : t.maxFeePerGas;
       state.locked -= gasUsed * price; // the vault pays; the sender's balance does not move
       state.nonces[sender] += 1n;
       mine(hash, { hash, type: '0x53', from: t.sender, to: t.to, gas: ethers.toQuantity(t.gasLimit), maxFeePerGas: ethers.toQuantity(t.maxFeePerGas), value: ethers.toQuantity(t.value), input: t.data, nonce: ethers.toQuantity(t.nonce), payer: t.payer, payerData: t.payerData }, {

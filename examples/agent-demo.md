@@ -26,12 +26,12 @@ claude mcp add gasward -- node /path/to/gasward/src/server.mjs
     {
       "account": "A",
       "activated": true,
-      "sponsorBudget": "0.005"
+      "sponsorBudget": "0.02"
     },
     {
       "account": "B",
       "activated": true,
-      "sponsorBudget": "0.005"
+      "sponsorBudget": "0.01"
     },
     {
       "account": "C",
@@ -55,7 +55,7 @@ claude mcp add gasward -- node /path/to/gasward/src/server.mjs
   "verdict": "BLOCK",
   "sent": false,
   "outcome": "NOT_SENT_BLOCKED",
-  "explanation": "The sponsor would refuse: it only pays for calls to function 0xa444f5e9.",
+  "explanation": "The sponsor would refuse: it only pays for calls to function 0xa444f5e9. A declined sponsored transaction is still included as a failed receipt, so sending it would cost A its own gas and a nonce.",
   "wouldWasteWei": "0"
 }
 
@@ -65,11 +65,11 @@ claude mcp add gasward -- node /path/to/gasward/src/server.mjs
   "sent": true,
   "outcome": "INCLUDED",
   "explanation": "Safe to send. The sponsor approves and the call succeeds in simulation. It reserves 0.000028215 PROS of A's budget, and the sponsor settles the actual gas used.",
-  "txHash": "0x7ddf4b0bba3fdb2ef1d8681b6e51d056acb6a518eec8381df6ffb45cf8c7c4e5",
+  "txHash": "0xbee5a0831d38407a2a8cfcb30a9f951917f0ab27359dd9a486d137c2a071d249",
   "whoPaid": "sponsor"
 }
 
-> agent calls gasward_explain_tx {"txHash":"0x7ddf4b0bba3fdb2ef1d8681b6e51d056acb6a518eec8381df6ffb45cf8c7c4e5"}
+> agent calls gasward_explain_tx {"txHash":"0xbee5a0831d38407a2a8cfcb30a9f951917f0ab27359dd9a486d137c2a071d249"}
 {
   "classification": "SPONSORED_OK",
   "feeBearer": "sponsor",
@@ -83,7 +83,7 @@ claude mcp add gasward -- node /path/to/gasward/src/server.mjs
   "integrity": {
     "ok": true,
     "count": 4,
-    "head": "0xeece7b1cbc6bd32c43ee258db3b0668e6f14554f66ab80f10335b9ec922cdd01"
+    "head": "0xfff1a816c42b075cdcf33a6eebe937ebc1ee03d758fc7c40bbb6fdcb59d57a51"
   },
   "last": [
     {

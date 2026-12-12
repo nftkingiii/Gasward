@@ -81,3 +81,23 @@ test('every decision lands in an intact receipt chain', () => {
   assert.equal(r.integrity.ok, true);
   assert.ok(r.receipts.some((x) => x.kind === 'send-outcome'));
 });
+
+test('an account funded at nonce 0 counts as activated (Atlantic v0.19)', async () => {
+  const s = await actions.status(ctx);
+  for (const row of s.accounts) assert.equal(row.activated, true, row.account);
+});
+
+test('a declined call forced past the guard is included, fails, and the sender pays the gas', async () => {
+  const { evaluate } = await import('../src/guard.mjs');
+  const { sendSponsored, OUTCOME } = await import('../src/send.mjs');
+  const e = await evaluate(ctx, { account: 'C', to: APP, data: actions.buildCalldata({ fn: 'run(uint256)', args: [7] }) });
+  assert.equal(e.verdict, 'BLOCK');
+  assert.match(e.explanation, /its own gas and a nonce/);
+  const r = await sendSponsored(ctx, e, { force: true });
+  assert.equal(r.outcome, OUTCOME.INCLUDED);
+  assert.equal(r.attribution.status, 'reverted');
+  assert.equal(r.attribution.classification, 'SPONSOR_DECLINED_AT_EXECUTION');
+  assert.equal(r.attribution.feeBearer, 'sender');
+  assert.equal(r.after.nonce, r.before.nonce + 1n);
+  assert.equal(r.after.balanceWei, r.before.balanceWei - BigInt(r.attribution.feeWei));
+});

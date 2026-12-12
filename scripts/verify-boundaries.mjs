@@ -6,9 +6,9 @@
 //     --prove-burn      also force-sends A's run(0) past the guard, to put "a reverted call still spends
 //                       sponsor budget" on chain (this is exactly what Gasward blocks for an agent)
 //     --interleave      also sends one self-paid call from A, to reconcile who paid for what
-//     --send-declined   also force-sends C's call, to record how the network treats a declined sponsor call
+//     --send-declined   also force-sends C's call: a decline is included as a failed receipt and C pays the gas
 //
-// Writes evidence/<live|simulated>/<timestamp>/ : proof.json, PROOF.md, snapshots and a copy of the ledger.
+// Writes evidence/<live|simulated>/<timestamp>/ : proof.json, SUBMISSION_PROOF.md, snapshots and a copy of the ledger.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import path from 'node:path';
@@ -52,6 +52,19 @@ for (const l of ['A', 'B', 'C']) initial[l] = await snapshot(ctx, accounts.addre
 writeFileSync(path.join(outDir, 'snapshot-initial.json'), JSON.stringify(toPlain({ payer: cfg.payer, rules, accounts: initial }), null, 2));
 
 const results = [];
+// The Step 2 guide accepts a receipt, or remainingBudgetWei read at stated blocks before and after.
+function onChainEvidence(r) {
+  if (!r.before) return null;
+  return {
+    blockBefore: r.before.block,
+    blockAfter: r.after?.block ?? null,
+    includedInBlock: r.attribution?.blockNumber ?? null,
+    remainingBudgetWeiBefore: r.before.budgetWei,
+    remainingBudgetWeiAfter: r.after?.budgetWei ?? null,
+    senderBalanceWeiBefore: r.before.balanceWei,
+    senderBalanceWeiAfter: r.after?.balanceWei ?? null,
+  };
+}
 async function sponsoredCase({ id, group, title, account, to = target, data, value = 0n, gasLimit = null, payerData = '0x', expect, sendIfAllowed = false, forceSend = false }) {
   const e = await evaluate(ctx, { account, to, data, value, gasLimit, payerData });
   const decision = ctx.ledger.append({ kind: 'verify-decision', caseId: id, intent: title, verdict: e.verdict, explanation: e.explanation, blockedBy: e.blockedBy, sponsorDecision: e.sponsor.decision, wouldWasteWei: e.wouldWasteWei, plan: { gasLimit: e.plan.gasLimit, maxFeePerGas: e.plan.maxFeePerGas, reserveWei: e.plan.reserveWei } });
@@ -61,7 +74,7 @@ async function sponsoredCase({ id, group, title, account, to = target, data, val
   if (shouldSend) {
     const r = await sendSponsored(ctx, e, { force: forceSend });
     ctx.ledger.append({ kind: 'verify-outcome', caseId: id, decisionHash: decision.hash, forced: r.forced, outcome: r.outcome, txHash: r.txHash, rejection: r.rejection, attribution: r.attribution });
-    Object.assign(row, { sent: true, forced: r.forced, outcome: r.outcome, txHash: r.txHash, rejection: r.rejection ?? null, attribution: r.attribution ?? null });
+    Object.assign(row, { sent: true, forced: r.forced, outcome: r.outcome, txHash: r.txHash, rejection: r.rejection ?? null, attribution: r.attribution ?? null, onChain: onChainEvidence(r) });
   } else {
     Object.assign(row, { sent: false, outcome: 'PREFLIGHT_ONLY' });
   }
@@ -122,6 +135,20 @@ for (const l of ['A', 'B', 'C']) {
   });
 }
 const attributionOk = included.every((r) => r.attribution.feeBearer !== 'unclear');
+
+// Step 2 rules: at least two boundaries, at least one with on-chain evidence, plus a clean B control
+// (which does not count as a boundary). A preflight decision counts when its inputs, decision and reason are recorded.
+const ON_CHAIN_BOUNDARY = { B1: 'SPONSORED_REVERTED_BUDGET_SPENT', A1: 'SPONSOR_DECLINED_AT_EXECUTION' };
+const onChainBoundaries = results.filter((r) => ON_CHAIN_BOUNDARY[r.id] && r.outcome === OUTCOME.INCLUDED && r.attribution?.classification === ON_CHAIN_BOUNDARY[r.id]).map((r) => r.id);
+const preflightBoundaries = results.filter((r) => r.group !== 'control' && r.verdict === 'BLOCK' && r.guardAsExpected).map((r) => r.id);
+const step2 = {
+  onChainBoundaries,
+  preflightBoundaries,
+  boundaryCount: new Set([...onChainBoundaries, ...preflightBoundaries]).size,
+  declinedWasIncludedAndSenderPaid: SEND_DECLINED
+    ? results.some((r) => r.id === 'A1' && r.outcome === OUTCOME.INCLUDED && r.attribution?.classification === 'SPONSOR_DECLINED_AT_EXECUTION' && r.attribution?.feeBearer === 'sender')
+    : null,
+};
 const ledger = verifyLedger(ctx.cfg.ledgerPath);
 let commit = null;
 try {
@@ -142,12 +169,14 @@ const proof = toPlain({
   accounts: Object.fromEntries(['A', 'B', 'C'].map((l) => [l, accounts.address(l)])),
   cases: results,
   reconciliation: recon,
+  step2,
   summary: {
     guardMatchedExpectations: results.every((r) => r.guardAsExpected),
     everyIncludedTxAttributed: attributionOk,
     balancesReconcile: recon.every((r) => r.balanceReconciles),
     budgetsReconcile: recon.every((r) => r.budgetReconciles !== false),
     bControlIncluded: results.some((r) => r.id === 'S2' && r.outcome === OUTCOME.INCLUDED && r.attribution?.feeBearer === 'sponsor' && r.attribution?.status === 'success'),
+    step2Met: step2.boundaryCount >= 2 && onChainBoundaries.length >= 1,
     rpcRequests: ctx.rpc.requestCount(),
   },
   ledger,
@@ -170,6 +199,17 @@ const md = [
   '| --- | --- | --- | --- | --- | --- | --- | --- |',
   ...results.map((r) => `| ${r.id} | ${r.title} | ${r.verdict}${r.blockedBy?.length ? ` (${r.blockedBy.join(', ')})` : ''} | ${r.sponsorDecision ?? '-'} | ${r.sent ? (r.forced ? 'forced past guard' : 'yes') : 'no'} | ${r.outcome}${r.attribution ? `, ${r.attribution.status}` : ''}${r.rejection ? `: ${r.rejection}` : ''} | ${r.attribution?.feeBearer ?? '-'} | ${link(r.txHash)} |`),
   '',
+  '## Step 2 requirements',
+  '',
+  `- Boundaries with on-chain evidence: ${onChainBoundaries.length ? onChainBoundaries.join(', ') : 'none yet (run with --broadcast --prove-burn and/or --send-declined)'}`,
+  `- Boundaries shown as reproducible preflight decisions: ${preflightBoundaries.join(', ') || 'none'}`,
+  `- B clean control included and sponsor-paid: ${proof.summary.bControlIncluded ? 'yes' : 'no'} (the control does not count as a boundary)`,
+  ...(step2.declinedWasIncludedAndSenderPaid === null ? [] : [`- C's declined call was included as a failed receipt and C paid the gas: ${step2.declinedWasIncludedAndSenderPaid ? 'yes' : 'no'}`]),
+  '',
+  ...results.filter((r) => r.onChain).flatMap((r) => [
+    `**${r.id}** (${r.attribution?.classification ?? r.outcome}): tx ${link(r.txHash)} in block ${r.onChain.includedInBlock ?? '-'}. ${r.account}'s remainingBudgetWei ${r.onChain.remainingBudgetWeiBefore ?? '-'} at block ${r.onChain.blockBefore} and ${r.onChain.remainingBudgetWeiAfter ?? '-'} at block ${r.onChain.blockAfter ?? '-'}; balance ${pros(r.onChain.senderBalanceWeiBefore)} then ${pros(r.onChain.senderBalanceWeiAfter)} PROS.${r.attribution?.notes?.length ? ` ${r.attribution.notes.join(' ')}` : ''}`,
+    '',
+  ]),
   '## Who paid, reconciled',
   '',
   '| Account | Included txs | Sponsor paid | Self paid | Balance change (PROS) | Expected | Budget change (PROS) | Sum of QuotaReserved | Reconciles |',
@@ -183,7 +223,7 @@ const md = [
   `Receipt ledger: ${ledger.count} receipts, chain ${ledger.ok ? 'intact' : `BROKEN at ${ledger.badSeq}`}${ledger.head ? `, head \`${ledger.head}\`` : ''}. Verify with \`node bin/gasward.mjs receipts --verify --ledger ${path.relative(REPO_ROOT, ctx.cfg.ledgerPath)}\`.`,
   '',
 ];
-writeFileSync(path.join(outDir, 'PROOF.md'), md.join('\n'));
+writeFileSync(path.join(outDir, 'SUBMISSION_PROOF.md'), md.join('\n'));
 
 say('');
 say(JSON.stringify(proof.summary));

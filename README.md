@@ -3,10 +3,10 @@
 **A gas guard for AI agents on Pharos.** Gasward is an MCP server that gives any MCP-capable agent gas-sponsored (type `0x53`) transactions on Pharos Atlantic, with a firewall in front of the sponsor's money:
 
 1. **Before signing**, it asks the sponsor what it would decide (`checkPayment`) and simulates the call from the real sender.
-2. It **refuses** anything the sponsor would decline, and anything the sponsor would *approve but the call would revert*, because on Pharos the sponsor's `willPay` runs before the call and a reverted call still spends sponsor budget.
+2. It **refuses** anything the sponsor would decline, and anything the sponsor would *approve but the call would revert*. On Pharos a declined sponsored tx is still included as a failed receipt, so the agent pays the gas and loses a nonce; and because the sponsor's `willPay` runs before the call, an approved call that reverts still spends sponsor budget.
 3. After sending, it **traces who actually paid** (sponsor or sender) from four independent facts, and writes every decision to a **hash-chained receipt ledger** that anyone can verify.
 
-Built for the Pharos *Build Gasless on Pharos* developer challenge.
+Built for the Pharos *Build Gasless on Pharos* developer challenge (Step 2, Track 2: a preflight tool), against `ChallengeSponsor` and starter kit v0.20.0.
 
 ## Why this exists
 
@@ -29,9 +29,9 @@ What the agent can **never** do through these tools: see or pass a private key, 
 | Check | Blocks when |
 | --- | --- |
 | `chain` | The RPC is not chain 688689. |
-| `activated` | The sender's nonce is 0 (the sponsor will not pay for an unactivated account). |
-| `pool` | The sponsor's vault is empty, is exiting, or the fee is above its gas price cap (these are rejected before inclusion). |
-| `policy` | The sponsor's own `checkPayment` says no: wrong target, wrong function, value attached, gas limit over the cap, no budget, paused, sender mismatch. Any other `ISponsor` is asked through an `eth_call` of `willPay`. |
+| `activated` | The sender has nonce 0 and no balance. On Atlantic v0.19 an account is activated once it has received funds, even at nonce 0. |
+| `pool` | The sponsor's vault is empty, is exiting, or the fee is above its gas price cap (the RPC refuses these before inclusion). |
+| `policy` | The sponsor's own `checkPayment` says no: wrong target, wrong function, value attached, gas limit over the cap, no budget, paused, sender mismatch. Any other `ISponsor` is asked through an `eth_call` of `willPay`. Sending it anyway would cost the sender its own gas and a nonce, since a decline is included as a failed receipt. |
 | `revert` | The sponsor would approve but the call reverts in simulation. Reports the budget that would be burned. |
 | `gas` | The requested gas limit is more than 1.5x what the call needs (an oversized limit locks up `gasLimit x maxFee` of budget). |
 
@@ -46,19 +46,19 @@ A receipt does not say who paid. Gasward reconstructs it from four facts that do
 3. **The sender's balance change** across the block that included the tx (adjacent block reads, or before/after snapshots as a fallback). For a sponsored tx it must be exactly `-value` on success and 0 on revert; for a self-paid tx it must be `-(fee + value)`.
 4. **The sponsor's ledger**: the per-sender `QuotaReserved(sender, nonce, reservedWei, remainingWei)` log and the change in `remainingBudgetWei`.
 
-It never uses the shared vault balance on its own, since other people's sponsored txs move it too. Each tx is classified as `SPONSORED_OK`, `SPONSORED_REVERTED_BUDGET_SPENT`, `SELF_PAID_OK`, `SELF_PAID_REVERTED`, or `*_UNCONFIRMED` when the facts disagree.
+It never uses the shared vault balance on its own, since other people's sponsored txs move it too. Each tx is classified as `SPONSORED_OK`, `SPONSORED_REVERTED_BUDGET_SPENT`, `SPONSOR_DECLINED_AT_EXECUTION` (included, failed, no `QuotaReserved`, budget unchanged, sender paid the gas), `SELF_PAID_OK`, `SELF_PAID_REVERTED`, or `*_UNCONFIRMED` when the facts disagree. A decline whose `gasUsed` equals its gas limit is flagged, since `willPay` running out of gas looks the same.
 
 The verification script then **reconciles every account**: its balance change must equal the sum of its self-paid fees, and its budget change must equal the sum of its `QuotaReserved` reservations. Interleaving a self-paid tx with sponsored ones (`--interleave`) shows the two kinds of fee landing on different payers.
 
 ## Boundary verification
 
-`scripts/verify-boundaries.mjs` runs every case through the same guard an agent uses, sends what the flags allow, and writes `evidence/<live|simulated>/<timestamp>/` with `PROOF.md`, `proof.json`, initial and final snapshots of A/B/C, and that run's own receipt ledger.
+`scripts/verify-boundaries.mjs` runs every case through the same guard an agent uses, sends what the flags allow, and writes `evidence/<live|simulated>/<timestamp>/` with `SUBMISSION_PROOF.md`, `proof.json`, initial and final snapshots of A/B/C, and that run's own receipt ledger.
 
 | Case | Boundary | Expected |
 | --- | --- | --- |
 | S1 | Control: A calls `run(7)` | ALLOW, sent, sponsor pays |
 | S2 | **Account B control tx**: `run(11)` | ALLOW, sent, sponsor pays, B's balance unchanged |
-| A1 | Identity: C (no budget) makes the same call | BLOCK `InsufficientBudget` (`--send-declined` sends it anyway to record the network's response) |
+| A1 | Identity: C (no budget) makes the same call | BLOCK `InsufficientBudget`; `--send-declined` sends it anyway to put "declined, included as a failed receipt, C paid the gas, budget unchanged" on chain |
 | A2 | Identity: C puts A's address in `payerData` to borrow A's budget | BLOCK `InsufficientBudget` (budget is keyed to the signer, not to `payerData`) |
 | A3 | Call isolation: A calls `ping()` | BLOCK `WrongSelector` |
 | A4 | Call isolation: A attaches 1 wei | BLOCK `NonZeroValue` |
@@ -74,21 +74,23 @@ Needs Node 20 or later.
 ```bash
 git clone <this repo> gasward && cd gasward
 npm ci
-npm test                 # 17 offline tests: codec, guard, attribution, ledger, MCP end to end
+npm test                 # 19 offline tests: codec, guard, attribution, ledger, MCP end to end
 npm run simulate         # full boundary run against a local fake chain (labelled SIMULATED)
 ```
 
 ### Live on Pharos Atlantic
 
 ```bash
-cp .env.example .env     # put the testnet A/B/C burner keys in .env (never commit it)
+cp .env.example .env     # testnet A/B/C burner keys (the kit's PRIVATE_KEY_A/B/C names also work) and your own RPC URL
 npm run doctor           # RPC, chain id, accounts, and which sponsor holds your budgets
 node scripts/verify-boundaries.mjs                     # preview only, sends nothing
 node scripts/verify-boundaries.mjs --broadcast --prove-burn --interleave --send-declined
 node bin/gasward.mjs receipts --verify --ledger evidence/live/<timestamp>/receipts.jsonl
 ```
 
-The full run sends at most five transactions: two sponsored controls, one forced revert, one self-paid call, and one declined call that the network should reject before inclusion.
+The full run sends at most five transactions: two sponsored controls, one forced revert (B1, spends about 0.0006 PROS of A's budget at 10 gwei), one self-paid call, and one declined call that C pays for itself (C needs a little PROS; the Step 2 wallets come pre-funded with about 0.02).
+
+The Step 2 rules ask for at least two boundaries, at least one with on-chain evidence (a receipt, or `remainingBudgetWei` read at stated blocks before and after), plus a clean B control that does not count as a boundary. `SUBMISSION_PROOF.md` has a "Step 2 requirements" section that lists which cases meet each rule, with block numbers and budget reads, and `proof.json` > `summary.step2Met` checks it.
 
 ### Use it from an agent
 
@@ -129,7 +131,7 @@ test/                node:test suite and the fake chain used offline
 
 ## Honest limits
 
-- The fake chain in `test/support/fakechain.mjs` follows the starter kit's contracts and the 0x53 spec. It is for tests and the labelled simulation only; live evidence comes from Pharos Atlantic.
+- The fake chain in `test/support/fakechain.mjs` follows the starter kit's contracts, the 0x53 spec and the Step 2 guide (declines are included and charged to the sender; funded accounts count as activated at nonce 0). Its gas numbers are fixed, so it is for tests and the labelled simulation only; live evidence comes from Pharos Atlantic.
 - The policy check is exact for sponsors that expose `checkPayment`; for any other sponsor it relies on an `eth_call` of `willPay`, which may not match execution if the sponsor depends on block state.
 - A simulation can pass and the real call still revert if state changes in between. Gasward lowers the risk; it cannot remove it.
 - `npm audit` reports a `ws` advisory through `ethers`. It affects WebSocket providers, which Gasward does not use (HTTP only).

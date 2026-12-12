@@ -99,8 +99,21 @@ export async function attributeTx(ctx, txHash, { before = null, after = null } =
   else if (reserved.length && ok) classification = 'SPONSORED_OK';
   else if (reserved.length && !ok) classification = 'SPONSORED_REVERTED_BUDGET_SPENT';
   else if (ok && feeBearer === 'sponsor') classification = 'SPONSORED_OK';
-  else if (!ok && budgetDeltaWei === 0n) classification = 'SPONSOR_DECLINED_AT_EXECUTION';
+  // A decline is included as a failed receipt with no QuotaReserved log; the budget does not move and
+  // the sender pays for the gas used up to the decline.
+  else if (!ok && (budgetDeltaWei === 0n || (budgetDeltaWei === null && feeBearer === 'sender'))) classification = 'SPONSOR_DECLINED_AT_EXECUTION';
   else classification = ok ? 'SPONSORED_OK_UNCONFIRMED_PAYER' : 'SPONSORED_REVERTED_UNCONFIRMED';
+
+  const notes = [];
+  const gasLimit = tx?.gas ? BigInt(tx.gas) : null;
+  if (classification === 'SPONSOR_DECLINED_AT_EXECUTION') {
+    notes.push(feeBearer === 'sender'
+      ? 'The sponsor declined. The transaction was still included, used a nonce, and the sender paid the gas.'
+      : 'The sponsor declined. The transaction was still included and used a nonce; who paid the gas is not confirmed.');
+    if (gasLimit !== null && gasUsed === gasLimit) {
+      notes.push('gasUsed equals gasLimit, so willPay may have run out of gas rather than declined. Retry with a higher gas limit before reading this as a policy decision.');
+    }
+  }
 
   return {
     found: true,
@@ -111,7 +124,7 @@ export async function attributeTx(ctx, txHash, { before = null, after = null } =
     status: ok ? 'success' : 'reverted',
     sender,
     payer,
-    gasLimit: tx?.gas ? BigInt(tx.gas) : null,
+    gasLimit,
     gasUsed,
     effectiveGasPriceWei: price,
     feeWei,
@@ -121,5 +134,6 @@ export async function attributeTx(ctx, txHash, { before = null, after = null } =
     quotaReserved: reserved,
     feeBearer,
     classification,
+    notes,
   };
 }

@@ -81,7 +81,7 @@ async function doctor() {
   }
   if (current?.paused) note(false, 'the sponsor is paused');
   out.accounts = (await actions.status(ctx)).accounts;
-  for (const a of out.accounts) if (!a.activated) note(false, `${a.account} is not activated (nonce 0); the sponsor will not pay for it`);
+  for (const a of out.accounts) if (!a.activated) note(false, `${a.account} is not activated (nonce 0 and no balance); it needs to receive funds first`);
   out.notes.forEach((n) => console.log(n));
   console.log('');
   json({ sponsors: out.sponsors, accounts: out.accounts });
