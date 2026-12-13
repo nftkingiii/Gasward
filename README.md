@@ -50,9 +50,22 @@ It never uses the shared vault balance on its own, since other people's sponsore
 
 The verification script then **reconciles every account**: its balance change must equal the sum of its self-paid fees, and its budget change must equal the sum of its `QuotaReserved` reservations. Interleaving a self-paid tx with sponsored ones (`--interleave`) shows the two kinds of fee landing on different payers.
 
+## Live result on Pharos Atlantic
+
+Run on Dec 13, 2026 against `ChallengeSponsor` with the Pharos-issued A/B/C wallets. Full evidence: [`SUBMISSION_PROOF.md`](SUBMISSION_PROOF.md), [`proof.json`](proof.json) and `evidence/live/2026-12-13T14-18-41-557Z/`.
+
+| Case | What happened | Who paid | Tx |
+| --- | --- | --- | --- |
+| S2 | B control, `run(11)`: success, B's balance unchanged | sponsor | [0x7ee9c47f…](https://atlantic.pharosscan.xyz/tx/0x7ee9c47fcd99e4642f1b617866fa4ce2cc370318934a7f3188a78ea6049d2013) |
+| A1 | C, no budget: declined, still included as a failed receipt, budget unchanged | C (0.000028612 PROS) | [0x19eb8cc0…](https://atlantic.pharosscan.xyz/tx/0x19eb8cc0cecd5c2d716b64b4ea028210e2e3ace3c2f57a0e112dc6fdf3b50e9c) |
+| B1 | A, `run(0)`: approved, reverted with `ZeroInput()`, 0.0006 PROS of budget spent | sponsor | [0x51a5fe4e…](https://atlantic.pharosscan.xyz/tx/0x51a5fe4eb56e08d517f03399e31f630ecdc02d7ec84136d36661b0bb2d7d09cf) |
+| S1, B2 | A sponsored and A self-paid, side by side | sponsor, A | see the proof |
+
+Every included transaction was attributed to one payer, every account's balance and budget change reconciles to its transactions, and the 14-entry receipt ledger verifies. Gasward blocked A1 and B1 for an agent; the run forced them through only to put both boundaries on chain.
+
 ## Boundary verification
 
-`scripts/verify-boundaries.mjs` runs every case through the same guard an agent uses, sends what the flags allow, and writes `evidence/<live|simulated>/<timestamp>/` with `SUBMISSION_PROOF.md`, `proof.json`, initial and final snapshots of A/B/C, and that run's own receipt ledger.
+`scripts/verify-boundaries.mjs` runs every case through the same guard an agent uses, sends what the flags allow, and writes `evidence/<live|simulated>/<timestamp>/` (or `evidence/live-preview/` when nothing is sent) with `SUBMISSION_PROOF.md`, `proof.json`, initial and final snapshots of A/B/C, and that run's own receipt ledger.
 
 | Case | Boundary | Expected |
 | --- | --- | --- |
@@ -134,7 +147,7 @@ test/                node:test suite and the fake chain used offline
 - The fake chain in `test/support/fakechain.mjs` follows the starter kit's contracts, the 0x53 spec and the Step 2 guide (declines are included and charged to the sender; funded accounts count as activated at nonce 0). Its gas numbers are fixed, so it is for tests and the labelled simulation only; live evidence comes from Pharos Atlantic.
 - The policy check is exact for sponsors that expose `checkPayment`; for any other sponsor it relies on an `eth_call` of `willPay`, which may not match execution if the sponsor depends on block state.
 - A simulation can pass and the real call still revert if state changes in between. Gasward lowers the risk; it cannot remove it.
-- `npm audit` reports a `ws` advisory through `ethers`. It affects WebSocket providers, which Gasward does not use (HTTP only).
+- `ethers` depends on `ws`, which had a high-severity advisory (GHSA-37g9-w4hg-h9qr). Gasward pins the patched `ws` through `overrides` in `package.json`; it only uses HTTP providers in any case.
 
 ## Security
 

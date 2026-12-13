@@ -32,7 +32,7 @@ const SEND_DECLINED = BROADCAST && flags.has('--send-declined');
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const ctx0 = createContext();
 const mode = ctx0.cfg.simulated ? 'simulated' : 'live';
-const outDir = path.join(REPO_ROOT, 'evidence', mode, stamp);
+const outDir = path.join(REPO_ROOT, 'evidence', BROADCAST ? mode : `${mode}-preview`, stamp);
 mkdirSync(outDir, { recursive: true });
 // Each run keeps its own ledger next to its evidence, so a judge can verify it in isolation.
 const ctx = createContext({ ledgerPath: path.join(outDir, 'receipts.jsonl') });
@@ -185,11 +185,13 @@ writeFileSync(path.join(outDir, 'proof.json'), JSON.stringify(proof, null, 2));
 
 const link = (h) => (h ? `[${h.slice(0, 10)}…](${explorerTx(cfg, h)})` : '-');
 const md = [
-  `# Gasward boundary proof (${mode})`,
+  `# Gasward boundary proof (${mode}${BROADCAST ? '' : ', preview only: nothing was sent'})`,
   '',
   mode === 'simulated'
     ? '> SIMULATED run against the local fake chain in `test/support/fakechain.mjs`. These are not Pharos transactions.'
-    : `> Live run on Pharos Atlantic (chain ${cfg.chainId}) through ${rpcHost(cfg.rpcUrl)}.`,
+    : BROADCAST
+      ? `> Live run on Pharos Atlantic (chain ${cfg.chainId}) through ${rpcHost(cfg.rpcUrl)}.`
+      : `> Preview against Pharos Atlantic (chain ${cfg.chainId}) through ${rpcHost(cfg.rpcUrl)}: every case was evaluated, no transaction was sent.`,
   '',
   `- Generated: ${proof.generatedAt}${commit ? ` from commit ${commit}` : ''}`,
   `- Sponsor (payer): \`${cfg.payer}\`, allowed target \`${rules.allowedTarget}\`, selector \`${rules.allowedSelector}\`, gas cap ${rules.maxGasLimitPerTx}`,
