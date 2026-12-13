@@ -1,0 +1,28 @@
+{
+  "accounts": {
+    "A": {
+      "address": "0x4B02fc35c5BE996753Eba37226AAD4F0ebF2748D",
+      "block": "34566273",
+      "balanceWei": "19790000000000000",
+      "nonce": "1",
+      "budgetWei": "20000000000000000",
+      "granted": true
+    },
+    "B": {
+      "address": "0x264fAb164Fb6de1A4aD61ff8Ecbf009e5E84e4a7",
+      "block": "34566275",
+      "balanceWei": "19790000000000000",
+      "nonce": "1",
+      "budgetWei": "10000000000000000",
+      "granted": true
+    },
+    "C": {
+      "address": "0xf65929e8da7A654Ff139757b5b63630c0fcf4B6F",
+      "block": "34566275",
+      "balanceWei": "19790000000000000",
+      "nonce": "1",
+      "budgetWei": "0",
+      "granted": false
+    }
+  }
+}
